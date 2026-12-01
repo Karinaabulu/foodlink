@@ -359,9 +359,14 @@ export default function LandingPage() {
 
         <p>Good food. Shared delivery. Better together.</p>
 
-        <Link href="/app" className="landing-footer-link">
-          Open ordering demo ↗
-        </Link>
+        <div className="landing-footer-actions">
+          <Link href="/app" className="landing-footer-link">
+            Open ordering demo ↗
+          </Link>
+          <Link href="/runner/login" className="landing-footer-link">
+            Want to deliver? Become a runner ↗
+          </Link>
+        </div>
       </footer>
 
       <style jsx global>{`
@@ -1067,6 +1072,14 @@ export default function LandingPage() {
         .landing-footer > p {
           color: var(--landing-muted);
           font-size: 11px;
+        }
+
+        .landing-footer-actions {
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 18px;
+          flex-wrap: wrap;
         }
 
         .landing-footer-link {

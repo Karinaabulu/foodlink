@@ -149,6 +149,10 @@ export default function OrderingPage() {
   const [groupLoading, setGroupLoading] = useState(false);
   const [sharedItems, setSharedItems] = useState<SharedGroupItem[]>([]);
   const [sharedCartLoading, setSharedCartLoading] = useState(false);
+  const [pickupLocation, setPickupLocation] = useState('Chicken House, Lagos (demo pickup point)');
+  const [deliveryAddress, setDeliveryAddress] = useState('Pan-Atlantic University, Lagos');
+  const [orderSubmitting, setOrderSubmitting] = useState(false);
+  const [orderSubmitStatus, setOrderSubmitStatus] = useState('');
 
   useEffect(() => {
     async function loadUser() {
@@ -505,6 +509,7 @@ export default function OrderingPage() {
 
     if (matchingRestaurant) {
       setSelectedRestaurant(matchingRestaurant);
+      setPickupLocation(`${matchingRestaurant.name}, Lagos (demo pickup point)`);
     }
 
     const { data: count, error: countError } = await supabase.rpc(
@@ -541,27 +546,72 @@ export default function OrderingPage() {
     }
   }
 
-  function placeDemoOrder() {
-    if (isGroupActive) {
-      if (sharedItems.length === 0) {
-        alert('Add at least one meal to the shared group cart first.');
-        return;
-      }
+  async function placeDemoOrder() {
+    if (!user) {
+      alert('Please sign in before placing an order.');
+      return;
+    }
+    if (!pickupLocation.trim()) {
+      alert('Enter the food pickup location first.');
+      return;
+    }
+    if (!deliveryAddress.trim()) {
+      alert('Enter a delivery address first.');
+      return;
+    }
+    const orderItems = isGroupActive
+      ? sharedItems.map(item => ({
+          name: item.item_name,
+          quantity: item.quantity,
+          price: item.unit_price,
+          added_by: item.user_id,
+        }))
+      : cart.map(item => ({
+          name: item.name,
+          quantity: item.quantity,
+          price: item.price,
+        }));
 
-      alert(
-        `FoodLink group demo order\n\nRestaurant: ${selectedRestaurant.name}\nGroup food subtotal: ${formatNaira(sharedFoodSubtotal)}\nDelivery fee: ${formatNaira(selectedRestaurant.deliveryFee)}\nEstimated group total: ${formatNaira(sharedGroupTotal)}\nDelivery share per person: about ${formatNaira(deliveryShare)}\n\nThis is a prototype. No restaurant, payment or delivery service has been contacted.`
+    if (orderItems.length === 0) {
+      alert('Add at least one meal before placing your order.');
+      return;
+    }
+
+    setOrderSubmitting(true);
+    setOrderSubmitStatus('');
+    const customerName =
+      user.user_metadata?.full_name || user.email?.split('@')[0] || 'Customer';
+
+    const { data, error } = await supabase
+      .from('foodlink_orders')
+      .insert({
+        customer_id: user.id,
+        customer_name: customerName,
+        order_type: isGroupActive ? 'group' : 'individual',
+        group_id: isGroupActive ? activeGroupId : null,
+        restaurant_name: selectedRestaurant.name,
+        pickup_location: pickupLocation.trim(),
+        delivery_address: deliveryAddress.trim(),
+        items: orderItems,
+        food_subtotal: checkoutFoodSubtotal,
+        delivery_fee: selectedRestaurant.deliveryFee,
+        delivery_total: checkoutTotal,
+        status: 'placed',
+      })
+      .select('id')
+      .single();
+
+    setOrderSubmitting(false);
+    if (error || !data) {
+      setOrderSubmitStatus(
+        `Could not send order to runners. ${error?.message || 'Please try again.'}`
       );
       return;
     }
 
-    if (cart.length === 0) {
-      alert('Add at least one meal to your cart first.');
-      return;
-    }
-
-    alert(
-      `FoodLink demo order\n\nRestaurant: ${selectedRestaurant.name}\nFood: ${formatNaira(foodSubtotal)}\nDelivery: ${formatNaira(deliveryShare)}\nTotal: ${formatNaira(orderTotal)}\n\nThis is a prototype. No restaurant, payment or delivery service has been contacted.`
-    );
+    setOrderSubmitStatus(`Order ${data.id.slice(0, 8)} sent to available runners!`);
+    setCart([]);
+    window.location.href = `/orders?id=${data.id}`;
   }
 
   if (authLoading) {
@@ -589,6 +639,12 @@ export default function OrderingPage() {
               <span>Hi, {studentName}</span>
               <Link href="/profile" className="order-signout">
                 Profile
+              </Link>
+              <Link href="/orders" className="order-signout">
+                My orders
+              </Link>
+              <Link href="/runner" className="order-signout">
+                Runner
               </Link>
               <button onClick={signOut} className="order-signout">
                 Sign out
@@ -637,7 +693,10 @@ export default function OrderingPage() {
                     ? 'restaurant-selected'
                     : ''
                 }`}
-                onClick={() => setSelectedRestaurant(restaurant)}
+                onClick={() => {
+                  setSelectedRestaurant(restaurant);
+                  setPickupLocation(`${restaurant.name}, Lagos (demo pickup point)`);
+                }}
               >
                 <span className="restaurant-emoji">{restaurant.emoji}</span>
                 <span className="restaurant-name">{restaurant.name}</span>
@@ -965,14 +1024,36 @@ export default function OrderingPage() {
             <strong>{formatNaira(checkoutTotal)}</strong>
           </div>
 
+          <label className="delivery-address-field">
+            Food pickup location
+            <input
+              value={pickupLocation}
+              onChange={event => setPickupLocation(event.target.value)}
+              placeholder="Enter the store / pickup address"
+            />
+          </label>
+
+          <label className="delivery-address-field">
+            Delivery address
+            <input
+              value={deliveryAddress}
+              onChange={event => setDeliveryAddress(event.target.value)}
+              placeholder="Enter your delivery location"
+            />
+          </label>
+
+          {orderSubmitStatus && (
+            <p className="order-submit-status">{orderSubmitStatus}</p>
+          )}
+
           <button
             className="order-primary-button checkout-button"
-            onClick={placeDemoOrder}
-            disabled={checkoutItemCount === 0}
+            onClick={() => void placeDemoOrder()}
+            disabled={checkoutItemCount === 0 || orderSubmitting}
           >
             {isGroupActive
-              ? 'Review group demo order ↗'
-              : 'Place demo order ↗'}
+              ? orderSubmitting ? 'Sending to runners...' : 'Send group order to runners ↗'
+              : orderSubmitting ? 'Sending to runners...' : 'Send order to runners ↗'}
           </button>
 
           <p className="cart-disclaimer">
@@ -986,6 +1067,31 @@ export default function OrderingPage() {
       </footer>
 
       <style jsx global>{`
+        .delivery-address-field {
+          display: block;
+          margin: 18px 0 10px;
+          font-size: 12px;
+          font-weight: 700;
+          color: var(--order-ink);
+        }
+        .delivery-address-field input {
+          display: block;
+          width: 100%;
+          margin-top: 8px;
+          border: 1px solid #e4ded5;
+          border-radius: 10px;
+          padding: 13px 12px;
+          background: #fffefa;
+          color: var(--order-ink);
+          font: inherit;
+          font-weight: 500;
+        }
+        .order-submit-status {
+          color: #2f6848;
+          font-size: 12px;
+          line-height: 1.5;
+          overflow-wrap: anywhere;
+        }
         .order-page {
           --order-ink: #20201e;
           --order-cream: #f7f3eb;
